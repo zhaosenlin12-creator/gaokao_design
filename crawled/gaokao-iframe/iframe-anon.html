@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
@@ -1048,7 +1048,7 @@ const markers=[];
 map.on("load",async()=>{
   const unisP=fetch("unis.json?v=1").then(r=>r.json()).catch(()=>[]);   // ?v 缓存戳:unis.json immutable 长缓存,内容变须 bump 才经 Cloudflare/浏览器取新(v1=2026-06-24 去重新疆2条+修厚博学院坐标 f9b650d)
   // ready 与 gj 并行预取(此前 ready 串行 await + no-store,每次都是一次跨洲往返);改为可缓存,首屏少一往返。
-  const readyP=fetch("tiles/terrarium/ready").then(r=>r.ok?r.text():null).catch(()=>null);
+  const readyP=fetch("tiles/ready").then(r=>r.ok?r.text():null).catch(()=>null);   // 兼容两种部署:有 tiles/terrarium/ 走自托管 webp,否则读 tiles/ready(maxzoom 占位)再回退 s3
   const outlineP=fetch("geo/china-outline.json").then(r=>r.ok?r.json():null).catch(()=>null);   // dissolve 后的国界轮廓,纸色蒙版用它当洞(免省界 earcut 三角伪影)
   // 精致地形占位图【最先挂】——只依赖预载的 relief-cn2.webp,【不等】下面 geo/100000_full.json 那次跨境 fetch。
   // 旧序把它放在 gj await 之后,慢网下占位图被那一往返拖到几秒后才出(用户看到"先空/单绿 → 20s 后才出地形")。
@@ -1060,7 +1060,7 @@ map.on("load",async()=>{
     map.addSource("china",{type:"geojson",data:gj});
     // 与陆地同色的绿底铺在占位图【下】(beforeId=relief-cn-img),只兜占位图未覆盖处、不盖地形;露出蓝灰背景成"加载方块"的兜底
     map.addLayer({id:"relief-base",type:"fill",source:"china",paint:{"fill-color":"#aebd8a","fill-opacity":1}},"relief-cn-img");
-    // 自托管地形瓦片:存在 tiles/terrarium/ready(由 fetch-dem-tiles.py 预下载)即用本地源(maxzoom 取其值),
+    // 自托管地形瓦片:存在 tiles/ready(由 fetch-dem-tiles.py 预下载)即用本地源(maxzoom 取其值),
     // 否则回退 AWS s3——"没下也能跑、下了自动加速、无加载方块",零改码切换。
     let DEM_TILES="https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", DEM_MAXZ=12;
     const _ready=await readyP;   // 已并行在飞,通常此刻已就绪;无则回退 s3

@@ -6,7 +6,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, unquote
 
-ROOT = Path(r"D:\\kaifa\\gaokao\\crawled\\gaokao-iframe")
+ROOT = Path(__file__).resolve().parent / "gaokao-iframe"
 PORT = 8765
 HOST = "0.0.0.0"
 

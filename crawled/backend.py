@@ -6,8 +6,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
-ROOT = Path(r'D:/kaifa/gaokao/crawled/gaokao-iframe')
-DB = Path(r'D:/kaifa/gaokao/crawled/gaokao.db')
+BASE_DIR = Path(__file__).resolve().parent
+ROOT = BASE_DIR / 'gaokao-iframe'
+DB = BASE_DIR / 'gaokao.db'
 PORT = 8787
 
 UNIS = []
@@ -212,8 +213,22 @@ from time import time as _now
 _LLM_CACHE = {}
 _LLM_TTL_REC = 1800
 _LLM_TTL_QUIZ = 3600
-import _zh_inj as _zh_inj
-_Z = _zh_inj._ZH_INJ
+try:
+    import _zh_inj as _zh_inj
+    _Z = _zh_inj._ZH_INJ
+except ModuleNotFoundError:
+    _Z = {
+        'C_TASK': 'Select up to {n_chong} {chong}, {n_wen} {wen}, and {n_bao} {bao} schools.',
+        'C_CAND': 'Use candidate list for {b}',
+        'C_CAND2': 'Keep {b} realistic and diverse',
+        'C_CAND3': 'Balance {b} with score, rank, and region',
+        'C_RIASEC': 'Use RIASEC interests when present.',
+        'C_RET': 'Return JSON with keys: chong, wen, bao, notes.',
+        'C_AI': 'You are a careful gaokao recommendation assistant.',
+        'C_OUT': 'Reply with JSON only.',
+        'C_CAREER': 'You are a careful RIASEC career matching assistant.',
+        'C_QZ_OUT': 'Reply with JSON only.',
+    }
 
 def _llm_cached(key, fn, ttl):
     hit = _LLM_CACHE.get(key)
@@ -301,7 +316,20 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
     extra4 = _Z['C_RIASEC']
     ret = _Z['C_RET']
     sys_p = _Z['C_AI'] + ' ' + _Z['C_OUT']
-    prompt_text = pctx + '\n\n' + 'candidates (i, name, tier, province, rank, major):\n' + cand_lines + '\n\n' + task + ' ' + extra1 + extra2 + extra3 + extra4 + '\n\n' + ret
+    # Schema block: keep in user message so the LLM sees the exact required shape right before answering.
+    schema = (
+        '\n\nStrict JSON schema (MUST follow):\n'
+        '{\n'
+        '  "chong": [{"i": <integer 0..29 matching a candidate index>, "reason": "<short Chinese reason, <=30 chars>"}],\n'
+        '  "wen":   [{"i": ..., "reason": "..."}],\n'
+        '  "bao":   [{"i": ..., "reason": "..."}],\n'
+        '  "notes": ["<short Chinese sentence, <=60 chars>", "<another>"]\n'
+        '}\n'
+        'Rules: each element of chong/wen/bao MUST be a JSON object with integer field "i" pointing to a candidate. '
+        'If you cannot fill a band, return an empty array. notes MUST be an array of short Chinese strings (NOT one big string). '
+        'Reply with JSON only, no markdown, no prose outside the JSON.'
+    )
+    prompt_text = pctx + '\n\n' + 'candidates (i, name, tier, province, rank, major):\n' + cand_lines + '\n\n' + task + ' ' + extra1 + extra2 + extra3 + extra4 + '\n\n' + ret + schema
     msgs = [{'role':'system','content': sys_p[:280]}, {'role':'user','content': prompt_text}]
     r = _llm.LLMClient.instance().complete(msgs, max_tokens=1800, temperature=0.4, json_mode=True, timeout=20.0)
     parsed = r.get('_parsed')
@@ -310,21 +338,42 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
     if not parsed or not isinstance(parsed, dict):
         return None
     out_bands = {chong: [], wen: [], bao: []}
-    # ensure each cands entry has an 'i' index
     for _idx, _c in enumerate(cands):
         if 'i' not in _c:
             _c['i'] = _idx
     by_idx = {c['i']: c for c in cands}
     by_name = {c['n']: c for c in cands}
+    def _coerce_item(it):
+        if isinstance(it, dict):
+            return it
+        if isinstance(it, int):
+            return {'i': it}
+        if isinstance(it, str):
+            s = it.strip()
+            if not s:
+                return None
+            if ':' in s:
+                head, _, tail = s.partition(':')
+                head_s = head.strip()
+                if head_s.isdigit():
+                    return {'i': int(head_s), 'reason': tail.strip()[:140]}
+                return {'n': head_s + ':' + tail, 'reason': ''}
+            if s.isdigit():
+                return {'i': int(s)}
+            return {'n': s}
+        return None
     def _lookup(it):
+        if not isinstance(it, dict):
+            return None
         ci = it.get('i')
-        if ci is not None and by_idx.get(ci) is not None:
-            return by_idx.get(ci)
-        # try name
+        try:
+            if ci is not None and int(ci) in by_idx:
+                return by_idx[int(ci)]
+        except (TypeError, ValueError):
+            pass
         nm = (it.get('n') or it.get('name') or '').strip()
         if nm and by_name.get(nm):
             return by_name.get(nm)
-        # fuzzy: substring match
         if nm:
             for c in cands:
                 if nm in c['n'] or c['n'] in nm:
@@ -332,14 +381,14 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
         return None
     def _to_items(arr, band_key):
         out = []
-        for it in (arr or [])[:12]:
-            if not isinstance(it, dict):
+        for raw in (arr or [])[:12]:
+            it = _coerce_item(raw)
+            if not it:
                 continue
             c = _lookup(it)
             if not c:
                 continue
             ll_arr = list(c['ll'][:2]) if len(c['ll']) >= 2 else [0, 0]
-            # 真实 minRank: 用学校等效分转位次 (而不是 hack rank*x)
             s_school = c.get('schoolScore') or 0
             if s_school and prov and subj:
                 s_rank = _score_to_rank(s_school, prov, subj)
@@ -360,9 +409,26 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
     out_bands[chong] = _to_items(parsed.get('chong'), chong)
     out_bands[wen]   = _to_items(parsed.get('wen'), wen)
     out_bands[bao]   = _to_items(parsed.get('bao'), bao)
+    def _norm_notes(v):
+        if v is None:
+            return []
+        if isinstance(v, list):
+            out = []
+            for x in v:
+                if isinstance(x, str):
+                    out.append(x[:140])
+                else:
+                    out.append(str(x)[:140])
+            return out[:6]
+        if isinstance(v, str):
+            import re as _re
+            parts = [s.strip() for s in _re.split(r'[\n。;；\r]+', v) if s.strip()]
+            if not parts:
+                parts = [v.strip()]
+            return [p[:140] for p in parts[:6]]
+        return [str(v)[:140]]
     total = sum(len(v) for v in out_bands.values())
     if total == 0:
-        # DEBUG: return what we got so caller can see what was wrong
         return {
             '_llm': True,
             '_provider': r.get('_provider'),
@@ -375,7 +441,7 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
             '_raw_chong_sample': (parsed.get('chong') or [])[:2] if isinstance(parsed, dict) else None,
             'rank': rank, 'prov': prov, 'subj': subj, 'score': score,
             'bands': out_bands,
-            'notes': [str(x)[:140] for x in (parsed.get('notes') or [])[:4]],
+            'notes': _norm_notes(parsed.get('notes')) if isinstance(parsed, dict) else [],
         }
     return {
         '_llm': True,
@@ -383,9 +449,8 @@ def _llm_recommend(score, prov, subj, regions, mclasses, sums):
         '_latency_ms': r.get('_latency_ms'),
         'rank': rank, 'prov': prov, 'subj': subj, 'score': score,
         'bands': out_bands,
-        'notes': [str(x)[:140] for x in (parsed.get('notes') or [])[:4]],
+        'notes': _norm_notes(parsed.get('notes')),
     }
-
 def _llm_quiz_match(sums):
     pct = _riasec_pct(sums)
     if not any(sums.values()):

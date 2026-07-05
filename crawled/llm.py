@@ -18,7 +18,7 @@ class _FakeBody:
     def close(self): pass
 from pathlib import Path
 
-ENV_FILE = Path(r'D:/kaifa/gaokao/crawled/.env')
+ENV_FILE = Path(__file__).resolve().parent / '.env'
 
 def _load_env():
     env = {}
