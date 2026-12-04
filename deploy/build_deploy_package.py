@@ -95,7 +95,8 @@ def build_app():
     stage.mkdir(parents=True, exist_ok=True)
     for name in ("backend.py", "llm.py"):
         shutil.copy2(REPO / "crawled" / name, stage / name)
-    for name in ("gaokao.service", "nginx-gaokao.conf", ".env.example", "install-gaokao.sh"):
+    for name in ("gaokao.service", "nginx-gaokao.conf", ".env.example",
+                 "install-gaokao.sh", "verify_live_gaokao.py"):
         shutil.copy2(DEPLOY / name, stage / name)
 
     files = sorted(p for p in stage.rglob("*") if p.is_file())
