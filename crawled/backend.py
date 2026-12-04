@@ -2,9 +2,18 @@
 # -*- coding: utf-8 -*-
 # Full local backend for gaokao-iframe (clean rewrite)
 import json, os, sqlite3, time, sys, re
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
+
+try:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+except ImportError:
+    # Python 3.6（CentOS 7 自带）没有 ThreadingHTTPServer（3.7 才加），这里拼一个等价的
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from socketserver import ThreadingMixIn
+
+    class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
+        daemon_threads = True
 
 BASE_DIR = Path(__file__).resolve().parent
 

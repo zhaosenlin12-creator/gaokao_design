@@ -58,7 +58,29 @@ for z in "$STATIC_ZIP" "$APP_ZIP"; do
 done
 unzip -l "$STATIC_ZIP" | grep -q " index.html\$" || die "静态包里没有 index.html，包不对"
 unzip -l "$APP_ZIP" | grep -q " backend.py\$" || die "后端包里没有 backend.py，包不对"
-command -v python3 >/dev/null || die "服务器上没有 python3，请先安装：yum install -y python3 / apt install -y python3"
+# 服务器上常同时有 3.6（/usr/bin/python3）和 3.10（宝塔 Python 管理器）。
+# 自动挑一个 >=3.6 且版本最高的，并把绝对路径写进 systemd 单元。
+find_best_python() {
+  local c v best="" bestv=0
+  local cands="/usr/local/bin/python3.13 /usr/local/bin/python3.12 /usr/local/bin/python3.11
+    /usr/local/bin/python3.10 /usr/local/bin/python3.9 /usr/local/bin/python3.8 /usr/local/bin/python3.7
+    /usr/bin/python3.13 /usr/bin/python3.12 /usr/bin/python3.11 /usr/bin/python3.10
+    /usr/bin/python3.9 /usr/bin/python3.8 /usr/bin/python3.7 /usr/bin/python3
+    /www/server/panel/pyenv/bin/python3
+    $(ls -1d /www/server/python_manager/versions/*/bin/python3 2>/dev/null || true)"
+  for c in $cands; do
+    [ -x "$c" ] || continue
+    v=$("$c" -c 'import sys;print("%d%02d%02d"%sys.version_info[:3])' 2>/dev/null) || continue
+    [ -n "$v" ] || continue
+    if [ "$v" -ge 30600 ] && [ "$v" -gt "$bestv" ]; then best="$c"; bestv="$v"; fi
+  done
+  echo "$best"
+}
+
+PYTHON=${PYTHON:-$(find_best_python)}
+[ -n "$PYTHON" ] || die "没找到 Python 3.6+（可用 PYTHON=/path/to/python3.x 手动指定）"
+PYV=$("$PYTHON" -c 'import sys;print("%d.%d.%d"%sys.version_info[:3])' 2>/dev/null || echo "?")
+log "    python 解释器 $PYTHON ($PYV)"
 
 log "1/5 备份现有部署"
 mkdir -p "$BACKUP"
@@ -100,6 +122,12 @@ if [ -f "$APPDIR/.env" ]; then
   chown www:www "$APPDIR/.env"
   chmod 600 "$APPDIR/.env"
 fi
+
+# 把要用的解释器绝对路径写进单元文件（模板里默认是 /usr/bin/python3）
+sed -i "s#^ExecStart=.*#ExecStart=$PYTHON /www/wwwroot/gaokao-app/backend.py#" "$APPDIR/gaokao.service"
+grep -q "^ExecStart=$PYTHON /www/wwwroot/gaokao-app/backend.py$" "$APPDIR/gaokao.service" \
+  || die "写入 systemd 单元失败"
+log "    systemd 将使用 $PYTHON"
 
 log "4/5 安装 systemd 单元 gaokao.service"
 cp "$APPDIR/gaokao.service" /etc/systemd/system/gaokao.service
