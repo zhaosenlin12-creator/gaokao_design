@@ -7,9 +7,15 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 BASE_DIR = Path(__file__).resolve().parent
-ROOT = BASE_DIR / 'gaokao-iframe'
-DB = BASE_DIR / 'gaokao.db'
-PORT = 8787
+# 生产部署用环境变量覆盖路径与监听地址（本地开发不设环境变量，行为与从前一致）：
+#   GAOKAO_ROOT  静态资源与数据目录（线上指向 webroot 下的 gaokao/，单一副本不漂移）
+#   GAOKAO_DB    SQLite 档案库（线上放在 webroot 之外，不对外暴露）
+#   GAOKAO_HOST  监听地址（线上设 127.0.0.1，只经 Nginx 反代访问，不裸奔公网）
+#   GAOKAO_PORT  监听端口
+ROOT = Path(os.environ.get('GAOKAO_ROOT') or (BASE_DIR / 'gaokao-iframe'))
+DB = Path(os.environ.get('GAOKAO_DB') or (BASE_DIR / 'gaokao.db'))
+PORT = int(os.environ.get('GAOKAO_PORT') or 8787)
+HOST = os.environ.get('GAOKAO_HOST') or '0.0.0.0'
 
 UNIS = []
 UNIS_BY_NAME = {}
@@ -203,6 +209,13 @@ MIME = {
     '.jpg': 'image/jpeg',
     '.jpeg': 'image/jpeg',
     '.mp3': 'audio/mpeg',
+    '.wav': 'audio/wav',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.gif': 'image/gif',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
     '.ico': 'image/x-icon',
     '.txt': 'text/plain; charset=utf-8',
 }
@@ -681,6 +694,23 @@ class H(BaseHTTPRequestHandler):
         self.send_header('Access-Control-Allow-Headers', 'Content-Type, Cookie')
         self.send_header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS')
 
+    def _is_https(self):
+        """站点在 HTTPS 后面跑，原始请求是 http，由 Nginx 透传真实协议。"""
+        proto = (self.headers.get('X-Forwarded-Proto') or '').lower()
+        if proto:
+            return proto == 'https'
+        if (self.headers.get('X-Forwarded-Ssl') or '').lower() == 'on':
+            return True
+        return False
+
+    def _cookie_attrs(self):
+        """SameSite=None 必须配 Secure，否则 Chrome 会整条拒收（档案就存不住）。
+        同源调用用 Lax 即可，HTTPS 下补 Secure。"""
+        attrs = '; Path=/; Max-Age=31536000; SameSite=Lax'
+        if self._is_https():
+            attrs += '; Secure'
+        return attrs
+
     def _send(self, code, body=b'', content_type='application/json; charset=utf-8'):
         try:
             self.send_response(code)
@@ -882,6 +912,20 @@ class H(BaseHTTPRequestHandler):
                     tc[t] = tc.get(t, 0) + 1
                 for k, v in sorted(tc.items(), key=lambda x: -x[1]):
                     data.append({'label': k, 'v': v})
+            elif kind == 'province':
+                # 各省高考考生规模：按一分一段表的最低位次（物理 + 历史 合计）估算
+                rt = _load_rank_table()
+                for pname, pdata in (rt.get('provinces') or {}).items():
+                    total = 0
+                    for sk in ('p', 'h'):
+                        table = (pdata.get(sk) or {}).get('table') or {}
+                        ranks = [int(v) for v in table.values() if str(v).lstrip('-').isdigit()]
+                        if ranks:
+                            total += max(ranks)
+                    if total > 0:
+                        data.append({'label': pname, 'v': total})
+                data.sort(key=lambda d: -d['v'])
+                data = data[:31]
             return self._send(200, json.dumps({'data': data, 'type': kind}, ensure_ascii=False).encode('utf-8'))
         if p == '/api/uni':
             name = q.get('name', [''])[0]
@@ -1417,12 +1461,40 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 h = {'error': str(e)}
             return self._send(200, json.dumps({'providers': h, 'cache_size': len(_LLM_CACHE)}, ensure_ascii=False).encode('utf-8'))
+        if p == '/api/health':
+            # 探活：给 Nginx / systemd / 监控脚本用，不泄露任何凭据
+            db_ok = False
+            try:
+                if DB.exists():
+                    conn = sqlite3.connect(str(DB))
+                    conn.execute('SELECT COUNT(*) FROM profile').fetchone()
+                    conn.close()
+                    db_ok = True
+            except Exception:
+                db_ok = False
+            return self._send(200, json.dumps({
+                'ok': True,
+                'unis': len(UNIS),
+                'provinces': len(META.get('provinces') or []) if isinstance(META, dict) else 0,
+                'db': db_ok,
+                'root': str(ROOT),
+                'host': HOST,
+                'port': PORT,
+                'time': int(time.time()),
+            }, ensure_ascii=False).encode('utf-8'))
         if p == '/api/llm/cache/clear':
             _LLM_CACHE.clear()
             return self._send(200, json.dumps({'ok': True, 'cleared': True}, ensure_ascii=False).encode('utf-8'))
         rel = p.lstrip('/')
         if not rel:
-            rel = 'iframe-anon.html'
+            # 生产部署目录里是 index.html（构建时由 iframe-anon.html 转名而来），
+            # 本地仓库里是 iframe-anon.html，两个名字都认。
+            for _cand in ('index.html', 'iframe-anon.html'):
+                if (ROOT / _cand).exists():
+                    rel = _cand
+                    break
+            else:
+                rel = 'index.html'
         return self._serve_static(rel)
 
     def do_PUT(self):
@@ -1442,7 +1514,7 @@ class H(BaseHTTPRequestHandler):
                 self.send_header('Content-Length', str(len(resp)))
                 self._cors()
                 if not has_cookie:
-                    self.send_header('Set-Cookie', 'agentfeed_anon=' + uid + '; Path=/; Max-Age=31536000; SameSite=None; Secure=False')
+                    self.send_header('Set-Cookie', 'agentfeed_anon=' + uid + self._cookie_attrs())
                 self.end_headers()
                 self.wfile.write(resp)
             except Exception as e:
@@ -1466,10 +1538,11 @@ class H(BaseHTTPRequestHandler):
 def main():
     db_init()
     load_gaokao_data()
-    print('[backend] starting on 0.0.0.0:' + str(PORT))
+    print('[backend] starting on ' + HOST + ':' + str(PORT))
     print('[backend] ROOT = ' + str(ROOT))
     print('[backend] DB   = ' + str(DB))
-    s = ThreadingHTTPServer(('0.0.0.0', PORT), H)
+    s = ThreadingHTTPServer((HOST, PORT), H)
+    s.daemon_threads = True
     try:
         s.serve_forever()
     except KeyboardInterrupt:

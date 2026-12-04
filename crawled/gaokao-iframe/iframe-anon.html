@@ -14,14 +14,14 @@
 <meta property="og:locale" content="zh_CN" />
 <meta property="og:title" content="高考志愿填报模拟器" />
 <meta property="og:description" content="把全国大学落在真实山河上的一幅画卷:填分数或位次,看冲稳保为你点亮,找到你能上的大学。" />
-<meta property="og:url" content="https://agentsfeed.org/app-demo/" />
-<meta property="og:image" content="https://agentsfeed.org/app-demo/assets/og-card.png" />
+<meta property="og:url" content="https://codebn.cn/gaokao/" />
+<meta property="og:image" content="https://codebn.cn/gaokao/assets/og-card.png" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="高考志愿填报模拟器" />
 <meta name="twitter:description" content="填分数或位次,看冲稳保为你点亮,找到你能上的大学。1500+ 所大学落于真实山川。" />
-<meta name="twitter:image" content="https://agentsfeed.org/app-demo/assets/og-card.png" />
+<meta name="twitter:image" content="https://codebn.cn/gaokao/assets/og-card.png" />
 <link href="vendor/maplibre-gl.css" rel="stylesheet">
 <style>
   html,body{margin:0;height:100%;overflow:hidden;font-family:"PingFang SC","Microsoft YaHei",sans-serif}
@@ -686,13 +686,17 @@
       border-radius:16px 16px 0 0;max-height:80dvh;box-sizing:border-box;animation:sheetUp .35s cubic-bezier(.22,1,.36,1)}   /* fixed→钉视口底(原 absolute 锚到溢出的页面底,被顶出屏外);80dvh 限可视高 + 内部滚 → 顶部切换/省份科类 + 底部结果都够得到 */
     #recpanel{width:auto;max-height:80dvh}
     @keyframes sheetUp{from{transform:translateY(100%)}to{transform:translateY(0)}}
-    .botbar{bottom:10px;gap:8px;max-width:96vw;flex-direction:column}
-    .seg{max-width:96vw;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    /* 底部操作条:限宽铺满 + 上移让出「志愿表」,子行各自横滚,
+       修掉旧版 acts 撑到 515px 导致整页横向溢出(390 屏可滚到 523)和志愿表盖住家庭预算按钮 */
+    .botbar{bottom:52px;gap:8px;width:calc(100% - 16px);max-width:none;flex-direction:column;flex-wrap:nowrap;align-items:stretch}
+    .seg{max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
     .seg::-webkit-scrollbar{display:none}
+    .acts{max-width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+    .acts::-webkit-scrollbar{display:none}
     .seg-i{padding:7px 12px;font-size:12.5px}
     .actbtn{padding:8px 14px;font-size:12.5px}
     .favbtn{bottom:10px;right:10px;padding:7px 13px;font-size:13px}
-    .toast{bottom:96px}
+    .toast{bottom:168px}
     .luckbtn,.luckcard{display:none}   /* 每日签彩蛋仅桌面:移动端底部已挤(botbar 纵向 + 志愿表)*/
     .maplibregl-ctrl-top-right{transform:scale(.85);transform-origin:top right}
   }
@@ -2613,12 +2617,16 @@ function sealSVG(name,size){
     <rect x="4" y="4" width="56" height="56" rx="7" fill="#f7ecd9" stroke="#9e2f1b" stroke-width="4" opacity=".95"/>
     <g fill="#9e2f1b" font-family="Kaiti SC,STKaiti,KaiTi,serif" font-weight="600" text-anchor="middle">${texts}</g></svg>`;
 }
+// 已内置的校徽文件（与 assets/logos/ 目录一一对应）。不在表里的学校直接用朱印字牌，
+// 不再先请求一个注定 404 的 .webp（旧版每个分校卡都要打 404，看着像坏图）。
+const UNI_LOGOS=new Set(["北京大学","复旦大学","哈尔滨工业大学","华中科技大学","南京大学","南开大学","清华大学","上海交通大学","四川大学","武汉大学","西安交通大学","浙江大学","中国科学技术大学","中国人民大学","中山大学"]);
 function badge(name,size){
   const base=name.replace(/[（(].*$/,"").trim();                          // 去分校括号:厦门大学(马来西亚分校)→厦门大学,借母校徽
-  const f2=(base&&base!==name)?`assets/logos/${encodeURIComponent(base)}.webp`:"";
-  return `<img src="assets/logos/${encodeURIComponent(name)}.webp" width="${size}" height="${size}" alt=""
-    style="object-fit:contain;flex-shrink:0" data-n="${name}" data-f2="${f2}"
-    onerror="if(this.dataset.f2){this.src=this.dataset.f2;this.dataset.f2='';}else{this.outerHTML=sealSVG(this.dataset.n,this.width)}">`;
+  const real=UNI_LOGOS.has(name)?name:(UNI_LOGOS.has(base)?base:"");
+  if(!real)return sealSVG(name,size);
+  return `<img src="assets/logos/${encodeURIComponent(real)}.webp" width="${size}" height="${size}" alt=""
+    style="object-fit:contain;flex-shrink:0" data-n="${name}"
+    onerror="this.outerHTML=sealSVG(this.dataset.n,this.width)">`;
 }
 async function showUniCard(name){
   _closeRecIfOpen();
@@ -3530,7 +3538,7 @@ tourbtn.addEventListener("click",()=>{
 });
 map.on("click",e=>{if(e.originalEvent&&e.originalEvent._uniHit)return;card.style.display="none";});
 </script>
-<script defer src="https://static.cloudflareinsights.com/beacon.min.js/v4513226cdae34746b4dedf0b4dfa099e1781791509496" integrity="sha512-ZE9pZaUXND66v380QUtch/5sE9tPFh2zg45pR2PB0CVkCtOREv2AJKkSidISWkysEuQ0EH8faUU5du78bx87UQ==" data-cf-beacon='{"version":"2024.11.0","token":"1720439476c6404b9dda846e207d0ee4","r":1,"server_timing":{"name":{"cfCacheStatus":true,"cfEdge":true,"cfExtPri":true,"cfL4":true,"cfOrigin":true,"cfSpeedBrain":true},"location_startswith":null}}' crossorigin="anonymous"></script>
+
 
 <style id="gkfix">
 /* gaokao-local-fix v5 */

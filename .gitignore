@@ -63,6 +63,7 @@ _*.sqlite3
 # Local screenshots
 screenshot-*.png
 _diag_now/
+run-logs/
 
 # crawled/ cleanup (local-only files)
 crawled/__pycache__/

@@ -1,0 +1,46 @@
+[Unit]
+Description=Gaokao volunteer-filling simulator API (codebn.cn /gaokao)
+Documentation=https://codebn.cn/gaokao/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www
+Group=www
+WorkingDirectory=/www/wwwroot/gaokao-app
+
+# GAOKAO_ROOT 指向 webroot 下的应用目录：静态资源与后端读的是同一份数据，不会漂移
+# GAOKAO_DB   放在 webroot 之外：档案库不对外暴露
+# GAOKAO_HOST 只监听回环：API 不裸奔公网，必须经 Nginx 反代（带 TLS / 安全头 / 限流）
+Environment="GAOKAO_ROOT=/www/wwwroot/codebn.cn/gaokao"
+Environment="GAOKAO_DB=/www/wwwroot/gaokao-app/gaokao.db"
+Environment="GAOKAO_HOST=127.0.0.1"
+Environment="GAOKAO_PORT=8787"
+Environment="PYTHONUNBUFFERED=1"
+
+ExecStart=/usr/bin/python3 /www/wwwroot/gaokao-app/backend.py
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+
+# 只依赖标准库，不需要虚拟环境；这里关掉 Python 的 .pyc 写入以免污染目录
+Environment="PYTHONDONTWRITEBYTECODE=1"
+
+# 基础加固：只读系统、只允许写 DB 目录、禁掉提权
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+ReadWritePaths=/www/wwwroot/gaokao-app
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+MemoryHigh=384M
+
+[Install]
+WantedBy=multi-user.target
