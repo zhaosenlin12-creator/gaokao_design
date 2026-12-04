@@ -7,15 +7,41 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 BASE_DIR = Path(__file__).resolve().parent
-# 生产部署用环境变量覆盖路径与监听地址（本地开发不设环境变量，行为与从前一致）：
+
+
+def _read_env_file(path):
+    """读同目录的 .env（KEY=VALUE）。给宝塔 Supervisor 用：不配环境变量也能跑。"""
+    data = {}
+    try:
+        if path.exists():
+            for line in path.read_text(encoding='utf-8').splitlines():
+                line = line.strip()
+                if not line or line.startswith('#') or '=' not in line:
+                    continue
+                k, v = line.split('=', 1)
+                data[k.strip()] = v.strip().strip('"').strip("'")
+    except Exception as e:
+        print('[env] read err:', e)
+    return data
+
+
+_FILE_ENV = _read_env_file(BASE_DIR / '.env')
+
+
+def _cfg(name):
+    """优先级：真实环境变量 > .env 文件 > 本地默认值。"""
+    return os.environ.get(name) or _FILE_ENV.get(name) or ''
+
+
+# 生产部署用环境变量或 .env 覆盖路径与监听地址（本地都不配时行为与从前一致）：
 #   GAOKAO_ROOT  静态资源与数据目录（线上指向 webroot 下的 gaokao/，单一副本不漂移）
 #   GAOKAO_DB    SQLite 档案库（线上放在 webroot 之外，不对外暴露）
 #   GAOKAO_HOST  监听地址（线上设 127.0.0.1，只经 Nginx 反代访问，不裸奔公网）
 #   GAOKAO_PORT  监听端口
-ROOT = Path(os.environ.get('GAOKAO_ROOT') or (BASE_DIR / 'gaokao-iframe'))
-DB = Path(os.environ.get('GAOKAO_DB') or (BASE_DIR / 'gaokao.db'))
-PORT = int(os.environ.get('GAOKAO_PORT') or 8787)
-HOST = os.environ.get('GAOKAO_HOST') or '0.0.0.0'
+ROOT = Path(_cfg('GAOKAO_ROOT') or (BASE_DIR / 'gaokao-iframe'))
+DB = Path(_cfg('GAOKAO_DB') or (BASE_DIR / 'gaokao.db'))
+PORT = int(_cfg('GAOKAO_PORT') or 8787)
+HOST = _cfg('GAOKAO_HOST') or '0.0.0.0'
 
 UNIS = []
 UNIS_BY_NAME = {}
