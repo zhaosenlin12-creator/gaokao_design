@@ -201,9 +201,14 @@ def recommend(score, prov, subj, regions=None, mclasses=None, sel=None):
                 band = bao
         if band is None or len(bands[band]) >= 12:
             continue
-        ll_str = ""
+        # 注意：这里必须返回数组。前端用 maplibregl.Marker.setLngLat(ll)，
+        # 传 "lng,lat" 字符串会直接抛 LngLatLike 错误，导致整次推荐被判成"连接超时"。
+        ll_arr = []
         if u.get("ll"):
-            ll_str = str(u["ll"][0]) + "," + str(u["ll"][1])
+            try:
+                ll_arr = [float(u["ll"][0]), float(u["ll"][1])]
+            except Exception:
+                ll_arr = []
         majors_str = u.get("m") or dflt_major
         if sep in majors_str:
             major = majors_str.split(sep)[0]
@@ -214,7 +219,7 @@ def recommend(score, prov, subj, regions=None, mclasses=None, sel=None):
         history = _gen_history_lines(s_school, tier)
         bands[band].append({
             "uni": u_name,
-            "ll": ll_str,
+            "ll": ll_arr,
             "major": major,
             "tier": tier,
             "schoolScore": s_school,

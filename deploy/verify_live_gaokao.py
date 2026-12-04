@@ -56,8 +56,14 @@ def main():
     check("max-age=2592000" in cc, "静态资源 30 天缓存", cc)
     st, _, _ = get("/gaokao/tiles/terrarium/6/52/27.webp", "HEAD")
     check(st == 200, "自托管 DEM 地形瓦片 200（不再 404）", st)
-    st, _, _ = get("/gaokao/assets/logos/%E6%AD%A6%E6%B1%89%E5%A4%A7%E5%AD%A6.webp", "HEAD")
-    check(st == 200, "校徽资源 200", st)
+    # 校徽已改为 ASCII 文件名（中文名在非 UTF-8 locale 的服务器上会被解成乱码）
+    logo_bad = []
+    for slug in ("whu", "pk", "thu", "fudan"):
+        s, _, _ = get("/gaokao/assets/logos/" + slug + ".webp", "HEAD")
+        if s != 200:
+            logo_bad.append((slug, s))
+    check(not logo_bad, "校徽资源 200（ASCII 文件名）", logo_bad)
+    check('"武汉大学":"whu"' in html, "入口页使用 ASCII 校徽映射")
 
     st, _, body = get("/gaokao/api/health")
     try:
