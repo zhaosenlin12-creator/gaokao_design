@@ -94,9 +94,11 @@ for i in $(seq 1 15); do
   if [ "$i" = 15 ]; then die "探活超时，检查 journalctl -u gaokao.service"; fi
 done
 
-log "完成。Nginx 需要粘的那一段："
+log "完成。Nginx 需要粘的那一段（三段全要）："
 echo "------------------------------------------------------------"
-sed -n '/^    # API 反代/,/^    }$/p' "$APPDIR/nginx-gaokao.conf"
+sed -n '/^    # API 反代/,/^    }$/p'        "$APPDIR/nginx-gaokao.conf"
+sed -n '/^    # 应用静态资源/,/^    }$/p'   "$APPDIR/nginx-gaokao.conf"
+sed -n '/^    # 入口短链/,/^    }$/p'      "$APPDIR/nginx-gaokao.conf"
 echo "------------------------------------------------------------"
 echo "粘贴位置：codebn.cn 的 nginx 配置里，现有 'location / {' 之前。"
 echo "粘完执行：nginx -t && nginx -s reload"
