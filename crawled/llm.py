@@ -45,7 +45,11 @@ PROVIDERS = [
         'name': 'minimax',
         'base': _ENV.get('MINIMAX_BASE', 'https://api.minimaxi.com/v1'),
         'key':  _ENV.get('MINIMAX_API_KEY', ''),
-        'model': _ENV.get('MINIMAX_MODEL', 'MiniMax-Text-01'),
+        'model': _ENV.get('MINIMAX_MODEL', 'MiniMax-M4'),
+        # 厂商会下线旧模型（实测 MiniMax-Text-01 / M1 / M2 / abab6.5s 已全部返回
+        # status_code=2069 "no longer available"，但 HTTP 状态码仍是 200，不做
+        # 处理就会静默降级成兜底数据）。这里按顺序回退到仍在售的模型。
+        'fallback_models': ['MiniMax-M4', 'MiniMax-M2.7', 'MiniMax-M3.1-Flash'],
         'json_mode': 'prompt',
     },
 ]
@@ -66,6 +70,7 @@ class LLMClient:
     def __init__(self):
         self.states = {p['name']: _ProviderState() for p in PROVIDERS}
         self._last_provider = None
+        self._dead_models = set()   # (provider, model) 已确认下线，不再重试
 
     @classmethod
     def instance(cls):
@@ -91,6 +96,28 @@ class LLMClient:
         if self._available(primary['name']):
             return primary
         return avail[0]
+
+    def _model_chain(self, provider):
+        """该厂商当前可用的模型顺序：配置的模型优先，再接 fallback_models。"""
+        chain = []
+        for m in [provider.get('model') or ''] + list(provider.get('fallback_models') or []):
+            if m and (provider['name'], m) not in self._dead_models and m not in chain:
+                chain.append(m)
+        return chain
+
+    @staticmethod
+    def _model_unavailable(resp):
+        """厂商用 HTTP 200 返回业务错误表示"模型已下线"，需要识别出来。"""
+        br = resp.get('base_resp')
+        if not isinstance(br, dict):
+            return False
+        code = br.get('status_code')
+        msg = str(br.get('status_msg') or '').lower()
+        if code in (None, 0):
+            return False
+        return ('no longer available' in msg or 'not available' in msg
+                or 'not found' in msg or 'invalid model' in msg
+                or 'model' in msg and 'exist' in msg)
 
     def _post(self, provider, body, timeout):
         # Run stdlib urlopen in a thread with an upper bound, since http.client
@@ -174,15 +201,58 @@ class LLMClient:
                     else:
                         msgs.insert(0, {'role':'system','content':'必须严格输出一个有效 JSON 对象，不要包含 markdown 或说明。'})
                     body['messages'] = msgs
-            try:
-                t0 = time.time()
-                r = self._post(p, body, timeout)
-                dt = int((time.time() - t0) * 1000)
+
+            # 同一厂商内按模型链依次尝试：厂商下线旧模型时自动换下一个，
+            # 而不是整个兜底链路静默失效。
+            models = self._model_chain(p)
+            if not models:
+                last_err = ('model', p['name'], 'no available model')
+                continue
+
+            provider_dead = False
+            for model in models:
+                body['model'] = model
+                try:
+                    t0 = time.time()
+                    r = self._post(p, body, timeout)
+                    dt = int((time.time() - t0) * 1000)
+                except urllib.error.HTTPError as e:
+                    code = e.code
+                    body_txt = e.read()[:300].decode('utf-8', errors='replace')
+                    if 'model' in body_txt.lower() and ('not exist' in body_txt.lower() or 'no longer' in body_txt.lower() or 'not found' in body_txt.lower()):
+                        # 该模型被下线，换下一个模型再试
+                        self._dead_models.add((p['name'], model))
+                        last_err = ('model', p['name'], model)
+                        continue
+                    # 4xx auth/perm/rate = hard (5min); other 4xx = soft (30s); 5xx = hard
+                    hard = code in (401, 403, 429) or (code >= 500)
+                    self._mark_fail(p['name'], f'HTTP {code}: {body_txt[:120]}', hard=hard)
+                    last_err = ('http', p['name'], code, body_txt[:120])
+                    provider_dead = True
+                    break
+                except (urllib.error.URLError, TimeoutError, OSError) as e:
+                    self._mark_fail(p['name'], 'net: ' + str(e)[:120], hard=False)
+                    last_err = ('net', p['name'], str(e)[:120])
+                    provider_dead = True
+                    break
+                except Exception as e:
+                    self._mark_fail(p['name'], 'exc: ' + repr(e)[:120], hard=False)
+                    last_err = ('exc', p['name'], repr(e)[:120])
+                    provider_dead = True
+                    break
+
+                if self._model_unavailable(r):
+                    # HTTP 200 但业务错误：模型已下线
+                    self._dead_models.add((p['name'], model))
+                    self._mark_fail(p['name'], 'model %s unavailable' % model, hard=False)
+                    last_err = ('model', p['name'], model)
+                    continue
+
                 self._mark_ok(p['name'])
                 content = (r.get('choices') or [{}])[0].get('message', {}).get('content', '')
-                usage = r.get('usage') or {}
                 # Always include provider for observability
                 r['_provider'] = p['name']
+                r['_model'] = model
                 r['_latency_ms'] = dt
                 if json_mode and content:
                     try:
@@ -201,29 +271,15 @@ class LLMClient:
                             self._mark_fail(p['name'], 'json parse: ' + str(e), hard=False)
                             last_err = ('json', p['name'], str(e))
                             if attempt < retries:
-                                continue
+                                break
                             return {'_err': 'json parse failed', '_provider': p['name'], '_raw': content}
                 return r
-            except urllib.error.HTTPError as e:
-                code = e.code
-                body_txt = e.read()[:300].decode('utf-8', errors='replace')
-                # 4xx auth/perm/rate = hard (5min); other 4xx = soft (30s); 5xx = hard
-                hard = code in (401, 403, 429) or (code >= 500)
-                self._mark_fail(p['name'], f'HTTP {code}: {body_txt[:120]}', hard=hard)
-                last_err = ('http', p['name'], code, body_txt[:120])
-                if attempt < retries and len(tried) < len(PROVIDERS):
-                    continue
-                # fall through
-            except (urllib.error.URLError, TimeoutError, OSError) as e:
-                self._mark_fail(p['name'], 'net: ' + str(e)[:120], hard=False)
-                last_err = ('net', p['name'], str(e)[:120])
-                if attempt < retries and len(tried) < len(PROVIDERS):
-                    continue
-            except Exception as e:
-                self._mark_fail(p['name'], 'exc: ' + repr(e)[:120], hard=False)
-                last_err = ('exc', p['name'], repr(e)[:120])
-                if attempt < retries and len(tried) < len(PROVIDERS):
-                    continue
+
+            if not provider_dead and last_err and last_err[0] == 'model':
+                # 该厂商的模型全部下线，交给外层换厂商
+                pass
+            elif attempt < retries and len(tried) < len(PROVIDERS):
+                continue
         return {'_err': 'all providers failed', '_detail': last_err}
 
     def json(self, messages, *, max_tokens=800, temperature=0.2, timeout=15.0):
