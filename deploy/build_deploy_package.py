@@ -33,6 +33,16 @@ STALE = SRC / "index.html"   # init 时的旧快照，不进包
 EXCLUDE_NAMES = {"__pycache__", ".DS_Store", "Thumbs.db"}
 EXCLUDE_SUFFIX = (".bak", ".tmp", ".log", ".pyc")
 
+# 校徽 Rename 表（必须与 iframe-anon.html 里的 UNI_LOGOS 保持一致）。
+# 原因：部分 Linux 服务器 locale 不是 UTF-8，unzip 会把中文文件名解成乱码，
+# 浏览器按原名请求必然 404。打包时统一改成 ASCII 文件名。
+LOGO_MAP = {
+    "北京大学": "pk", "清华大学": "thu", "复旦大学": "fudan", "上海交通大学": "sjtu",
+    "浙江大学": "zju", "南京大学": "nju", "中国科学技术大学": "ustc", "武汉大学": "whu",
+    "华中科技大学": "hust", "中山大学": "sysu", "四川大学": "scu", "西安交通大学": "xjtu",
+    "哈尔滨工业大学": "hit", "南开大学": "nankai", "中国人民大学": "ruc",
+}
+
 
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
@@ -69,7 +79,15 @@ def build_static():
             # index.html 是 init 时的旧快照（还带着已下线的登录流程），跳过；
             # iframe-anon.html 是真正的入口，下面转名成 index.html。
             continue
-        dst = stage / rel
+        # 校徽：中文名 -> ASCII 名（见 LOGO_MAP）
+        if rel.parts[:2] == ("assets", "logos") and rel.suffix.lower() == ".webp":
+            slug = LOGO_MAP.get(rel.stem)
+            if not slug:
+                print(f"  [WARN] 校徽没有 ASCII 映射，跳过: {rel.as_posix()}")
+                continue
+            dst = stage / "assets" / "logos" / (slug + ".webp")
+        else:
+            dst = stage / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src_file, dst)
 

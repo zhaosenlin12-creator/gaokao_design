@@ -2617,14 +2617,15 @@ function sealSVG(name,size){
     <rect x="4" y="4" width="56" height="56" rx="7" fill="#f7ecd9" stroke="#9e2f1b" stroke-width="4" opacity=".95"/>
     <g fill="#9e2f1b" font-family="Kaiti SC,STKaiti,KaiTi,serif" font-weight="600" text-anchor="middle">${texts}</g></svg>`;
 }
-// 已内置的校徽文件（与 assets/logos/ 目录一一对应）。不在表里的学校直接用朱印字牌，
-// 不再先请求一个注定 404 的 .webp（旧版每个分校卡都要打 404，看着像坏图）。
-const UNI_LOGOS=new Set(["北京大学","复旦大学","哈尔滨工业大学","华中科技大学","南京大学","南开大学","清华大学","上海交通大学","四川大学","武汉大学","西安交通大学","浙江大学","中国科学技术大学","中国人民大学","中山大学"]);
+// 已内置的校徽：文件名统一用 ASCII。服务器 locale 不是 UTF-8 时，中文文件名
+// 解压会变成乱码，浏览器按原名请求必然 404，所以这里映射到短英文名。
+// 不在表里的学校直接用朱印字牌，不发起注定 404 的请求。
+const UNI_LOGOS={"北京大学":"pk","清华大学":"thu","复旦大学":"fudan","上海交通大学":"sjtu","浙江大学":"zju","南京大学":"nju","中国科学技术大学":"ustc","武汉大学":"whu","华中科技大学":"hust","中山大学":"sysu","四川大学":"scu","西安交通大学":"xjtu","哈尔滨工业大学":"hit","南开大学":"nankai","中国人民大学":"ruc"};
 function badge(name,size){
   const base=name.replace(/[（(].*$/,"").trim();                          // 去分校括号:厦门大学(马来西亚分校)→厦门大学,借母校徽
-  const real=UNI_LOGOS.has(name)?name:(UNI_LOGOS.has(base)?base:"");
-  if(!real)return sealSVG(name,size);
-  return `<img src="assets/logos/${encodeURIComponent(real)}.webp" width="${size}" height="${size}" alt=""
+  const f=UNI_LOGOS[name]||UNI_LOGOS[base]||"";
+  if(!f)return sealSVG(name,size);
+  return `<img src="assets/logos/${f}.webp" width="${size}" height="${size}" alt=""
     style="object-fit:contain;flex-shrink:0" data-n="${name}"
     onerror="this.outerHTML=sealSVG(this.dataset.n,this.width)">`;
 }

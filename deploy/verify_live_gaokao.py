@@ -52,7 +52,8 @@ def main():
     check(st == 200, "院校数据 unis.json 200", st)
     st, hd, _ = get("/gaokao/vendor/maplibre-gl.js", "HEAD")
     check(st == 200, "地图库 maplibre-gl.js 200", st)
-    check("immutable" in (hd.get("Cache-Control") or ""), "静态资源 30 天 immutable", hd.get("Cache-Control"))
+    cc = hd.get("Cache-Control") or ""
+    check("max-age=2592000" in cc, "静态资源 30 天缓存", cc)
     st, _, _ = get("/gaokao/tiles/terrarium/6/52/27.webp", "HEAD")
     check(st == 200, "自托管 DEM 地形瓦片 200（不再 404）", st)
     st, _, _ = get("/gaokao/assets/logos/%E6%AD%A6%E6%B1%89%E5%A4%A7%E5%AD%A6.webp", "HEAD")
