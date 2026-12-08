@@ -219,7 +219,7 @@ async function run() {
       await page.screenshot({ path: path.join(OUT, 'gaokao-desktop-3d.png') });
 
       // ---------------- 第三方底图不可达时的降级 ----------------
-      // cartocdn 在国内经常连不上，应用的设计是"连续 12 次失败且从未成功就撤掉 streets 图层"，
+      // 第三方底图(ESRI)在国内偶尔连不上，应用的设计是"连续 12 次失败且从未成功就撤掉 streets 图层"，
       // 让地图干净落定在自托管的边界+分层设色上。这里验这个降级真的生效，而不是干等。
       // 降级契约：只要有一片成功就保留 streets；连续 12 次全失败才撤层。
       // 这里验的是这个契约本身，而不是"一定要撤层"（网络部分可达时本来就该保留）。
@@ -238,8 +238,8 @@ async function run() {
       });
       const contractOK = fb.ok ? fb.hasStreets === true : (fb.miss >= 12 ? fb.hasStreets === false : true);
       check(contractOK, '外源底图降级契约正确（有成功则保留，连续 12 次全失败才撤层）', fb);
-      const carto = page.__bad.filter((f) => /basemaps\.cartocdn\.com/.test(f.url || ''));
-      if (carto.length) warn('本轮 cartocdn 有 ' + carto.length + ' 个瓦片失败（国内常见，已按契约处理）');
+      const carto = page.__bad.filter((f) => /arcgisonline\.com/.test(f.url || ''));
+      if (carto.length) warn('本轮 ESRI 底图有 ' + carto.length + ' 个瓦片失败（国内偶发，已按契约处理）');
     }
 
     // ---------------- 档案持久化 + cookie（HTTPS 下必须带 Secure） ----------------
@@ -272,8 +272,8 @@ async function run() {
     // 已知良性项：
     //   slices/*.json 404 —— 分省切片未随包发布，代码显式回退到 /api/recommend（属于设计内降级）
     //   ERR_ABORTED     —— 地图平移/缩放时被取消的瓦片请求，不是失败
-    //   basemaps.cartocdn.com —— 第三方底图，不可达时应用会自动撤层（上面单独验过）
-    const benign = (u) => /favicon|beian\.miit|slices\/.*\.json|basemaps\.cartocdn\.com/.test(u || '');
+    //   server.arcgisonline.com —— 第三方底图，不可达时应用会自动撤层（上面单独验过）
+    const benign = (u) => /favicon|beian\.miit|slices\/.*\.json|arcgisonline\.com/.test(u || '');
     const errs = page.__errors.filter((e) => !benign(e) && !/ERR_ABORTED/.test(e));
     check(errs.length === 0, vp.name + ' 控制台 0 错误', errs.slice(0, 3));
     const bad = page.__bad.filter((f) => !benign(f.url) && f.why !== 'net::ERR_ABORTED');

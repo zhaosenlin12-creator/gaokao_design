@@ -1009,11 +1009,11 @@ const map=new maplibregl.Map({
   renderWorldCopies:false,attributionControl:false
 });
 map.addControl(new maplibregl.NavigationControl({visualizePitch:true}),"top-right");
-// 海外瓦片兜底:仅当某外源瓦片"持续失败且从未成功过"(如 cartocdn 在国内被墙)才整体撤下其
+// 海外瓦片兜底:仅当某外源瓦片"持续失败且从未成功过"(如底图源在国内被墙)才整体撤下其
 // 图层,让地图干净落定(自托管边界+分层设色始终在),而非半渲染卡住;同时抑制控制台刷屏。
 // 关键:任一成功瓦片即清零——偶发 404/超时绝不误删全球访客本可加载的图层(此前固定 6 次即撤,
 // 会在温哥华等正常网络下把城市彩色底图误删)。地形已自托管(本地瓦片不该触发撤层),不在此列;
-// 故此处只看街道底图 streets(cartocdn)。
+// 故此处只看街道底图 streets(ESRI)。
 const _missTile={}, _okTile={}, _foreignLayers={"streets":["streets"]};
 map.on("sourcedata",e=>{const s=e&&e.sourceId;
   if(s&&_foreignLayers[s]&&((e.tile&&e.tile.state==="loaded")||e.isSourceLoaded)){_okTile[s]=1;_missTile[s]=0;}});
@@ -1115,10 +1115,10 @@ map.on("load",async()=>{
     const lo=document.getElementById("loading");
     const reveal=()=>{if(lo._done)return;lo._done=true;lo.style.opacity=0;setTimeout(()=>lo.style.display="none",300);
       requestAnimationFrame(()=>setTimeout(window._addTerrain,60));
-      // 首屏闲下来后预热城市底图(CartoCDN)连接:提前把 DNS+TLS 握手做掉,首次放大时瓦片直接开下、免握手往返。
+      // 首屏闲下来后预热城市底图(ESRI)连接:提前把 DNS+TLS 握手做掉,首次放大时瓦片直接开下、免握手往返。
       // 只暖连接、不预下瓦片——概览级要猜全国上千张,得不偿失;暖连接通用、不费流量。
-      (window.requestIdleCallback||(f=>setTimeout(f,1200)))(()=>{["a","b","c"].forEach(h=>{
-        const l=document.createElement("link");l.rel="preconnect";l.href="https://"+h+".basemaps.cartocdn.com";l.crossOrigin="anonymous";document.head.appendChild(l);});});};
+      (window.requestIdleCallback||(f=>setTimeout(f,1200)))(()=>{
+        const l=document.createElement("link");l.rel="preconnect";l.href="https://server.arcgisonline.com";l.crossOrigin="anonymous";document.head.appendChild(l);});};
     map.once("render",()=>setTimeout(reveal,50)); setTimeout(reveal,1200);
     try{map.setSky(globeOn?SKY_GLOBE:SKY_FLAT);}catch(e){}
     map.addLayer({id:"prov-line",type:"line",source:"china",paint:{
@@ -1143,16 +1143,17 @@ map.on("load",async()=>{
         "fill-color":"#ece1c6","fill-opacity":0.5}},"prov-line");
     }catch(e){}
     try{
-      // minzoom:8 —— 街道彩底只在城市级(图层 z8.4 起渐显)才需要;不设则概览时也拉一圈不可见的
-      // cartocdn 瓦片,白白拖慢首屏。设了之后 z8 以下完全不请求 streets。
+      // minzoom:8 —— 城市底图只在城市级(图层 z8.4 起渐显)才需要;不设则概览时也拉一圈不可见的
+      // 外源瓦片,白白拖慢首屏。设了之后 z8 以下完全不请求 streets。
+      // 底图源:ESRI World Light Gray Base —— 免 key、Web Mercator/WGS84(与院校经纬度、GeoJSON 同基准,
+      // 若换高德/腾讯瓦片是 GCJ-02,会让旗标整体偏移数百米,故不可用)。此前用的 CARTO
+      // 已停止免 key 服务,直接返回白底 "API KEY REQUIRED" 水印瓦片(放大后才加载,故表现为放大出白块)。
       map.addSource("streets",{type:"raster",tileSize:256,minzoom:8,maxzoom:18,
-        tiles:["https://a.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png",
-               "https://b.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png",
-               "https://c.basemaps.cartocdn.com/rastertiles/voyager_nolabels/{z}/{x}/{y}.png"],
-        attribution:'© CARTO © OpenStreetMap'});
-      // 城市级彩色底图:Voyager 无注记(柔彩道路/公园绿/水蓝),放大渐显;轻去饱和以协调水墨,不抢自绘国风标
+        tiles:["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+        attribution:'© Esri, HERE, Garmin, © OpenStreetMap contributors'});
+      // 城市级底图:浅灰道路/水蓝,放大渐显;轻去饱和以协调水墨,不抢自绘国风标
       map.addLayer({id:"streets",type:"raster",source:"streets",paint:{
-        "raster-opacity":["interpolate",["linear"],["zoom"],8.4,0,10,0.58,12,0.82],
+        "raster-opacity":["interpolate",["linear"],["zoom"],8.4,0,10,0.5,12,0.72],
         "raster-saturation":-0.1,"raster-contrast":0.0}},
         map.getLayer("mask")?"mask":"prov-line");
     }catch(e){}
